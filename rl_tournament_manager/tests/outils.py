@@ -83,6 +83,7 @@ class FausseMessagerie:
         self.boutons: list[tuple[str, tuple[int, int, int]]] = []  # déclaration : (joueur, (round, zone, équipe))
         self.boutons_pp: list[tuple[str, tuple[int, int]]] = []    # partie créée : (joueur, (round, zone))
         self.boutons_confirmation: list[tuple[str, int]] = []      # valider sa participation : (joueur, équipe)
+        self.boutons_qualifs: list[tuple[str, tuple]] = []         # qualifs : (joueur, ("conf"|"pp"|"score", …))
         self.annonces: list[tuple[str | None, list | None]] = []
         self.alertes: list[tuple[str | None, list | None]] = []
         self.clic_auto = clic_auto
@@ -95,8 +96,10 @@ class FausseMessagerie:
         pass
 
     async def mp(self, etat, joueur_id, texte, secours=None, declaration=None, pp_creee=None,
-                 confirmation=None) -> bool:
+                 confirmation=None, qualif=None) -> bool:
         self.mps.append((joueur_id, texte))
+        if qualif:
+            self.boutons_qualifs.append((joueur_id, qualif))
         if confirmation is not None:
             self.boutons_confirmation.append((joueur_id, confirmation))
         if declaration:

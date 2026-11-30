@@ -15,7 +15,22 @@ Il prend un tournoi créé avec le bot d'inscription (`rl_bot_ppname_creator`), 
 | `/start_tournament_modify_pp id_tournoi zone nom [mot_de_passe]` | admins | Change le nom et le mot de passe de la partie privée d'une zone du round en cours (`mot_de_passe` vide = le même que le nom). Partie déjà créée : tous les joueurs du match reçoivent la nouvelle en MP. Sinon : le capitaine reçoit la nouvelle partie à créer, et les autres la recevront à son clic. Noté dans `LOG_CHANNEL`. |
 | `/set_result_tournament_rl id_tournoi zone gagnant score_gagnant score_perdant` | admins | Fixe le score d'un match (déclarations différentes ou manquantes, match bloqué…). Toujours prioritaire. |
 | `/edit_player_tournament_rl id_tournoi joueur [pseudo_jeu] [pseudo] [nom_equipe] [devient_capitaine] [remplace_par]` | admins | Modifie un joueur pendant le tournoi (voir « Modifier un joueur pendant le tournoi »). |
-| `/reset_tournament_rl id_tournoi [garder_salon]` | admins | Remet le tournoi à zéro (après confirmation) : efface tout ce que le bot a gardé sur lui pour le relancer de zéro (voir « Remettre un tournoi à zéro »). |
+| `/reset_tournament_rl id_tournoi [garder_salon]` | admins | Remet le tournoi à zéro (après confirmation) : efface tout ce que le bot a gardé sur lui pour le relancer de zéro (voir « Remettre un tournoi à zéro »). Ne touche **jamais** aux qualifs. |
+
+Qualifications avant le tournoi (voir « Qualifications ») :
+
+| Commande | Qui | Ce qu'elle fait |
+|---|---|---|
+| `/qualif_init id_tournoi delay` | admins | Crée le salon de discussion des qualifs et envoie le bouton **✅ Valider ma participation** aux équipes inscrites. `delay` (1 à 1440) = minutes avant que la liste d'attente avance. Refusé s'il y a moins de 12 équipes (inscrites + liste d'attente) ou si des qualifs sont déjà en cours. |
+| `/qualif_start id_tournoi` | admins | Après le délai : tire au hasard les 2 groupes, génère le calendrier et lance la ronde 1. **Refusé sous 12 équipes**. |
+| `/qualif_groupes id_tournoi` | admins | Composition des deux groupes. |
+| `/qualif_classement id_tournoi [groupe]` | admins | Classement (un groupe ou les deux) : points, victoires/défaites, différence de buts, buts marqués, confrontations directes quand elles comptent ; ✅ = places qualificatives. |
+| `/qualif_matchs id_tournoi [ronde]` | admins | Matchs d'une ronde (la ronde en cours par défaut) : scores, état de chaque match, nom de la partie privée. |
+| `/qualif_score id_tournoi match gagnant score_gagnant score_perdant` | admins | Saisit le résultat d'un match **de la ronde en cours** (désaccord, capitaine absent…). |
+| `/qualif_corriger id_tournoi ronde match gagnant score_gagnant score_perdant` | admins | Corrige le score d'un match **déjà validé** (n'importe quelle ronde, même après la fin des qualifs). Le classement est recalculé ; si les qualifiés changent, la réponse et `LOG_CHANNEL` le disent. |
+| `/qualif_fin id_tournoi` | admins | Arrête tout (après confirmation), **sans qualifiés** : matchs en cours annulés, joueurs prévenus. On peut ensuite relancer `/qualif_init`. |
+
+Toutes les réponses des commandes `/qualif_*` ne sont visibles que par toi. Il n'y a pas de commande pour passer à la ronde suivante : elle part toute seule quand tous les scores de la ronde sont validés.
 
 `id_tournoi`, `zone`, `gagnant` et `joueur` sont proposés en autocomplétion.
 « Admins » = membres avec la permission **Gérer le serveur**.
@@ -40,6 +55,53 @@ Les joueurs n'ont pas de commande à taper, ils ont des boutons dans leurs MP :
 Pour suivre les validations pendant le délai : `/start_tournament_init_status id_tournoi`.
 
 Un bouton cliqué après le délai répond « le délai est passé ». Le délai survit à un redémarrage du bot (heure de fin gardée dans `data/salons/<id>.json`). Si le nombre d'équipes final est impair (pas assez d'équipes en liste d'attente), `/start_tournament_rl` le refuse : remets le tournoi à zéro (`/reset_tournament_rl`) et refais `/start_tournament_init`. Le fichier d'inscription n'est jamais modifié.
+
+## Qualifications
+
+Les qualifs se jouent **avant** le tournoi, avec les mêmes équipes inscrites. Elles désignent les 8 équipes qui jouent le tournoi.
+
+1. **`/qualif_init id_tournoi delay`** : le bot crée le salon de discussion (comme `/start_tournament_init`, voir « Salons ») avec « @here Les qualifs vont bientôt commencer… », et envoie à chaque équipe inscrite le bouton **✅ Valider ma participation**. Même règle que la validation du tournoi : un joueur suffit par équipe ; à la fin du délai (ou quand tout le monde a validé), les équipes qui n'ont pas validé perdent leur place et la liste d'attente monte, avec à son tour le même délai. Le bilan est posté dans le salon.
+2. **`/qualif_start id_tournoi`** (au moins **12 équipes**) : les équipes sont tirées **au hasard** dans 2 groupes, **A** et **B**, aussi égaux que possible (16 équipes → 8 + 8, 15 → 8 + 7, 12 → 6 + 6). Dans chaque groupe, **chaque équipe affronte toutes les autres une fois**. Un groupe de 8 joue 7 rondes. Avec un nombre impair d'équipes dans un groupe, une équipe différente est **exemptée** à chaque ronde (MP « pas de match cette ronde »). Les groupes sont postés dans le salon des résultats.
+3. **Chaque ronde**, toutes les équipes jouent en même temps (8 matchs avec 16 équipes), comme un round du tournoi :
+   - chaque match a sa partie privée **`tomato_` + un nombre aléatoire à 2 chiffres** (ex. `tomato_47`), **mot de passe = nom**. Les noms d'une ronde sont tous différents et ne reprennent pas ceux de la ronde d'avant ;
+   - **le capitaine qui crée la partie** reçoit le nom, le mot de passe et le bouton **✅ Partie privée créée**. Les capitaines **alternent** : dans chaque match, c'est l'équipe qui a créé le moins de parties jusque-là qui la crée (à égalité, ça alterne d'une ronde à l'autre). Sur 7 matchs, chaque capitaine crée 3 ou 4 parties ;
+   - les **autres joueurs** des deux équipes reçoivent un MP « le capitaine crée la partie », puis, **au clic**, le nom et le mot de passe pour la rejoindre ;
+   - sans clic : rappel au capitaine après `RAPPEL_CLIC_PP`, puis alerte dans `LOG_CHANNEL` après `ATTENTE_CLIC_PP_MAX` (le délai démarre quand même) ;
+   - **5 minutes après le clic** (`DELAI_DECLARATION_QUALIF`), **les deux capitaines** reçoivent le bouton **📝 Déclarer le score** (buts de mon équipe, buts de l'adversaire). Même score déclaré par les deux : le match est validé et les joueurs reçoivent le résultat en MP. Scores différents : alerte dans `LOG_CHANNEL` (avec la commande `/qualif_score` toute prête), et les capitaines peuvent corriger avec le même bouton.
+4. **Quand tous les scores de la ronde sont validés**, le **récap public** part dans le salon des résultats (`SALON_RESULTATS`, sinon le salon des annonces) : scores de la ronde et classement des deux groupes. Puis, après `PAUSE_ENTRE_RONDES`, la ronde suivante démarre **toute seule**.
+5. **Après la dernière ronde** : les **4 premiers de chaque groupe sont qualifiés** (8 équipes). Le bot poste les qualifiés et la liste d'attente dans le salon des résultats, prévient le salon de discussion et `LOG_CHANNEL`, et envoie à chaque équipe son résultat en MP (qualifiée, ou sa place sur la liste d'attente du tournoi).
+
+**Points** : victoire **1 point**, défaite **0**. Il n'y a pas de match nul (la prolongation départage).
+
+### Départage des égalités
+
+Le classement d'un groupe applique ces critères **dans l'ordre**, jusqu'à ce que deux équipes soient séparées :
+
+1. **Points** (1 par victoire).
+2. **Confrontations directes** : on prend toutes les équipes qui ont le même nombre de points, et on compte, pour chacune, les points gagnés **seulement dans ses matchs contre ces équipes-là**. Exemple : A et B ont 5 points, A a battu B → A passe devant. Si trois équipes ont 5 points et que chacune a battu une des deux autres (1 point chacune entre elles), ce critère ne les sépare pas et on passe au suivant. Ce calcul se fait une seule fois sur tout le groupe d'équipes à égalité (on ne le refait pas sur les équipes qui restent à égalité).
+3. **Différence de buts** sur tous les matchs des qualifs (buts marqués − buts encaissés).
+4. **Buts marqués** sur tous les matchs des qualifs.
+5. **Tirage au sort** : au lancement des qualifs (`/qualif_start`), chaque équipe reçoit un nombre au hasard (`tirage` dans le fichier). Il ne change jamais : le classement ne bouge pas d'un affichage à l'autre.
+
+`/qualif_classement` affiche les points de confrontations directes (« conf. dir. ») quand ils servent.
+
+Le classement est **recalculé à partir des matchs** à chaque affichage : une correction (`/qualif_corriger`) se répercute partout.
+
+**Liste d'attente du tournoi** (les 8 non qualifiés, dans l'ordre) : les **5es** des deux groupes, puis les **6es**, puis les **7es**, puis les **8es**. Entre les deux équipes d'un même rang, celle qui a le plus de points passe devant, puis la meilleure différence de buts, les buts marqués, le tirage au sort.
+
+### Après les qualifs : le tournoi
+
+1. **`/start_tournament_init id_tournoi delai_confirmation`** (par exemple le lendemain) voit que les qualifs sont terminées :
+   - **seuls les 8 qualifiés** reçoivent le bouton **✅ Valider ma participation** du tournoi (nouvelle confirmation, avec le délai donné) ;
+   - les **non-qualifiés forment la liste d'attente**, dans l'ordre ci-dessus : si un qualifié ne valide pas, le 1er de la liste prend sa place (et doit valider à son tour), comme d'habitude ;
+   - le **salon des qualifs devient le salon du tournoi** : les équipes non qualifiées n'y ont plus accès (elles le retrouvent si elles montent de la liste d'attente). S'il a été supprimé, un nouveau salon est créé.
+2. Puis **`/start_tournament_rl`**, comme d'habitude.
+
+`/start_tournament_init` est **refusé** tant que des qualifs sont en cours (`/qualif_fin` pour les arrêter). Après `/qualif_fin` (qualifs arrêtées sans qualifiés), `/start_tournament_init` reprend toutes les équipes inscrites, comme s'il n'y avait pas eu de qualifs.
+
+### Relancer des qualifs
+
+`/qualif_init` est refusé tant que des qualifs sont en cours. Après `/qualif_fin` (ou des qualifs terminées), `/qualif_init` en refait de nouvelles : les anciennes sont **archivées** dans `data/qualifs/archives/` (jamais effacées) et leur salon est repris s'il existe encore. `/reset_tournament_rl` ne touche jamais aux qualifs (mais supprime le salon de discussion du tournoi, qui peut être celui des qualifs, sauf `garder_salon: True`).
 
 ## Déroulement
 
@@ -184,9 +246,11 @@ Si `LOG_CHANNEL` est vide, les alertes partent en MP à l'admin qui a lancé le 
 | `data/tournois/<id>.json` | **État et résultats** : équipes (points, victoires, buts, historique), rounds (`rondes`), matchs, scores, déclarations. |
 | `data/pp/<id>_ronde_<n>.json` | Parties privées de chaque round (tomato_11, tomato_12… au round 1). |
 | `data/archives/` | Ancien fichier de résultats quand on relance un tournoi déjà terminé ou arrêté. |
-| `data/salons/<id>.json` | `/start_tournament_init` : salon de discussion, équipes retenues (`equipes`) et validation des participations (`confirmation` : `delai_minutes`, `fin`, `terminee`, `validees`, `attente`, `perdues`, `promues`). |
+| `data/salons/<id>.json` | `/start_tournament_init` : salon de discussion, équipes retenues (`equipes`) et validation des participations (`confirmation` : `delai_minutes`, `fin`, `terminee`, `validees`, `attente`, `perdues`, `promues`). `depuis_qualifs` / `salon_reutilise` : équipes venues des qualifs, salon des qualifs repris. |
+| `data/qualifs/<id>.json` | **Qualifs** : `statut` (`init`, `en_cours`, `terminees`, `arretees`), équipes, `confirmation` (même format que ci-dessus), `groupes` (`{"A": [ids], "B": [ids]}`), `tirage` (dernier critère de départage), `calendrier` et `exemptes` (prévus pour chaque ronde), `rondes` (matchs : `numero`, `groupe`, `equipe_a` qui crée la partie, `equipe_b`, `pp`, `statut`, `score`, `vainqueur`, `declarations`, `source_resultat`, `corrections`), puis `qualifies` et `attente_tournoi` à la fin. |
+| `data/qualifs/archives/` | Anciennes qualifs, quand `/qualif_init` est relancé. |
 
-`/reset_tournament_rl` efface les trois fichiers d'un tournoi (`data/tournois/`, `data/pp/`, `data/archives/`), jamais son fichier d'inscription.
+`/reset_tournament_rl` efface les trois fichiers d'un tournoi (`data/tournois/`, `data/pp/`, `data/archives/`), jamais son fichier d'inscription ni ses qualifs (`data/qualifs/`).
 
 ### `data/tournois/<id>.json`
 
@@ -268,6 +332,7 @@ Dans le `.env` (valeurs en secondes) :
 | `ATTENTE_CLIC_PP_MAX` | 600 | Sans clic, le délai avant la demande de score démarre quand même (avec une alerte). |
 | `DELAI_DECLARATION` | 360 | Attente après le clic avant le MP « Déclarer le score » (6 min). |
 | `GAIN_FINALE` | 10 € | Gain affiché dans le MP de la finale (« … à gagner »). Vide : 10 €. |
+| `DELAI_DECLARATION_QUALIF` | 300 | Qualifs : attente après le clic « Partie privée créée » avant le MP « Déclarer le score » aux deux capitaines (5 min). |
 | `DELAI_SCORE_FINALE` | 900 | Finale : attente entre le clic « Partie privée créée » et le bouton « Entrer le score » (15 min). Mets 10 pour tester. |
 
 Pour tester un tournoi sans jouer : `DELAI_DECLARATION=5` et `ATTENTE_CLIC_PP_MAX=30`, puis déclare les scores toi-même avec les boutons (ou `/set_result_tournament_rl`), ou active le mode simulation ci-dessous.
@@ -287,6 +352,8 @@ Le tournoi se joue tout seul, sans joueurs (code : `simulation.py`) :
 | `SIMULATION_DELAI_DECLARATION` | 5 | Secondes entre le MP de déclaration et les déclarations automatiques. |
 | `AUTO_VALIDATION` | 1 | En simulation, 1 : chaque équipe valide sa participation toute seule. 0 : aucune validation automatique (les vrais joueurs peuvent cliquer), les équipes qui ne valident pas perdent leur place comme en vrai. Sans effet si `SIMULATION=0`. |
 | `SIMULATION_PROBA_DESACCORD` | 0 | Probabilité (0 à 1) que les deux équipes déclarent des scores différents : alerte dans `LOG_CHANNEL`, et un admin tranche avec `/set_result_tournament_rl`. |
+
+Les **qualifs** se jouent aussi toutes seules en simulation, avec les mêmes réglages : validation des participations (sauf `AUTO_VALIDATION=0`), clic du capitaine, puis déclarations des deux capitaines `SIMULATION_DELAI_DECLARATION` secondes après le MP de déclaration (mets `DELAI_DECLARATION_QUALIF=5` pour aller vite). Avec `SIMULATION_PROBA_DESACCORD`, un admin tranche avec `/qualif_score`.
 
 ⚠️ Les vrais MP partent quand même aux joueurs inscrits : utilise-le sur un tournoi de test, et remets `SIMULATION=0` avant un vrai tournoi. Au démarrage, la console et `LOG_CHANNEL` le rappellent.
 

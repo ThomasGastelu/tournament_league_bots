@@ -37,6 +37,7 @@ class Config:
     pp_forcee_zone_2: tuple[str, str] | None = None  # TESTS : (nom, mot de passe) imposés à la zone 2
     gain_finale: str = "10 €"         # GAIN_FINALE : « … à gagner » dans le MP de la finale
     delai_score_finale: float = 900   # DELAI_SCORE_FINALE : clic « Partie privée créée » → bouton du score
+    delai_declaration_qualif: float = 300  # DELAI_DECLARATION_QUALIF : qualifs, clic → bouton du score aux capitaines
 
 
 AIDE_TOKEN = (
@@ -150,4 +151,5 @@ def charger_config() -> Config:
         salon_resultats=_id_salon("SALON_RESULTATS"),
         gain_finale=os.getenv("GAIN_FINALE", "").strip() or "10 €",
         delai_score_finale=_nombre("DELAI_SCORE_FINALE", 900.0, 0),
+        delai_declaration_qualif=_nombre("DELAI_DECLARATION_QUALIF", 300.0, 0),
     )

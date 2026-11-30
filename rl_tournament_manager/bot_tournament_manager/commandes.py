@@ -220,11 +220,15 @@ async def start_tournament_init(interaction: discord.Interaction, id_tournoi: st
     except L.ErreurTournoi as erreur:
         log.info("/start_tournament_init %s refusé (demandé par %s) : %s", id_tournoi, interaction.user, erreur)
         return await repondre(interaction, f"❌ {erreur}")
+    salon = "réutilisé (salon des qualifs, sans les équipes non qualifiées)" if init.get("salon_reutilise") \
+        else "créé"
+    qualifs = (" Ce sont les qualifiés des qualifs ; les autres équipes sont en liste d'attente, dans l'ordre du "
+               "classement.") if init.get("depuis_qualifs") else ""
     await repondre(
         interaction,
-        f"✅ Salon du tournoi **{discord.utils.escape_markdown(init['titre'])}** créé : "
-        f"<#{init['salon_discussion_id']}> ({len(init['equipes'])} équipes + les admins). Les joueurs y sont "
-        f"prévenus que le tournoi va bientôt commencer.\n"
+        f"✅ Salon du tournoi **{discord.utils.escape_markdown(init['titre'])}** {salon} : "
+        f"<#{init['salon_discussion_id']}> ({len(init['equipes'])} équipes + les admins).{qualifs} Les joueurs y "
+        f"sont prévenus que le tournoi va bientôt commencer.\n"
         f"📝 Les joueurs ont reçu en MP le bouton « Valider ma participation » : ils ont "
         f"**{delai_confirmation} min** (jusqu'à {M.heure_discord(init['confirmation']['fin'])}). "
         f"{len(init['confirmation']['attente'])} équipe(s) en liste d'attente prévenue(s) en MP.\n"

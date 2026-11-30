@@ -11,12 +11,15 @@ from discord import app_commands
 
 from . import logique as L
 from . import messages as M
+from .boutons_qualifs import BOUTONS as BOUTONS_QUALIFS
 from .commandes import COMMANDES, gerer_erreur
+from .commandes_qualifs import COMMANDES_QUALIFS
 from .config import Config, ErreurConfig, charger_config
 from .declaration import (BoutonConfirmation, BoutonDeclaration, BoutonFinalePP, BoutonFinaleScore,
                           BoutonPartieCreee)
 from .deroulement import GestionnaireTournois, MessagerieDiscord, permissions_manquantes
 from .journal import HORS_JOURNAL, JournalDiscord
+from .qualifs import GestionnaireQualifs
 from .simulation import Simulation
 from .stockage import Stockage
 
@@ -58,11 +61,21 @@ class BotTournoi(discord.Client):
                                   proba_desaccord=config.simulation_proba_desaccord,
                                   auto_validation=config.auto_validation) if config.simulation else None,
         )
+        # Qualifications (/qualif_*) : même stockage, même messagerie, mêmes délais de clic.
+        self.qualifs = GestionnaireQualifs(
+            self.gestionnaire.stockage,
+            self.messagerie,
+            pause_entre_rondes=config.pause_entre_rondes,
+            rappel_clic_pp=config.rappel_clic_pp,
+            attente_clic_pp_max=config.attente_clic_pp_max,
+            delai_declaration=config.delai_declaration_qualif,
+            simulation=self.gestionnaire.simulation,
+        )
         self.journal = JournalDiscord(self.messagerie.journal) if config.log_channel else None
         self._demarrage_annonce = False
         self.tree = app_commands.CommandTree(self)
         self.tree.error(gerer_erreur)
-        for commande in COMMANDES:
+        for commande in COMMANDES + COMMANDES_QUALIFS:
             self.tree.add_command(commande)
 
     def lien_invitation(self) -> str:
@@ -81,7 +94,7 @@ class BotTournoi(discord.Client):
         # Boutons des MP (« Partie privée créée », « Déclarer le score », « Valider ma participation ») :
         # ils marchent encore après un redémarrage.
         self.add_dynamic_items(BoutonPartieCreee, BoutonDeclaration, BoutonConfirmation, BoutonFinalePP,
-                               BoutonFinaleScore)
+                               BoutonFinaleScore, *BOUTONS_QUALIFS)
 
         if self.config.serveur_id:
             # Sur un seul serveur : les commandes apparaissent tout de suite.
@@ -101,7 +114,7 @@ class BotTournoi(discord.Client):
             commandes = await self.tree.sync()
         log.info("Commandes enregistrées : %s", ", ".join(f"/{c.name}" for c in commandes))
 
-        repris = self.gestionnaire.reprendre()
+        repris = self.gestionnaire.reprendre() + self.qualifs.reprendre()
         if repris:
             log.info("Tournoi(s) repris après redémarrage : %s", ", ".join(repris))
 
@@ -163,6 +176,7 @@ class BotTournoi(discord.Client):
 
     async def close(self) -> None:
         await self.gestionnaire.fermer()
+        await self.qualifs.fermer()
         if self.journal:
             for nom in LOGGERS_JOURNAL:
                 logging.getLogger(nom).removeHandler(self.journal)

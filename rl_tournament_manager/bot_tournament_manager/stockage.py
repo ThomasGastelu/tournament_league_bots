@@ -4,9 +4,10 @@
 - État + résultats d'un tournoi lancé  : data/tournois/<id>.json
 - Parties privées de chaque round       : data/pp/<id>_ronde_<n>.json
 - Anciens tournois relancés             : data/archives/<id>_<date>.json
+- Qualifications (/qualif_*)            : data/qualifs/<id>.json (anciennes : data/qualifs/archives/)
 
 /reset_tournament_rl efface tous ces fichiers d'un tournoi (supprimer_tournoi), jamais
-le fichier d'inscription.
+le fichier d'inscription ni les qualifs (data/qualifs/).
 """
 
 from __future__ import annotations
@@ -41,7 +42,10 @@ class Stockage:
         self.dossier_pp = self.dossier_donnees / "pp"
         self.dossier_archives = self.dossier_donnees / "archives"
         self.dossier_salons = self.dossier_donnees / "salons"  # /start_tournament_init : salon créé avant le lancement
-        for dossier in (self.dossier_etats, self.dossier_pp, self.dossier_archives, self.dossier_salons):
+        self.dossier_qualifs = self.dossier_donnees / "qualifs"  # /qualif_* : jamais effacé par /reset_tournament_rl
+        self.dossier_archives_qualifs = self.dossier_qualifs / "archives"
+        for dossier in (self.dossier_etats, self.dossier_pp, self.dossier_archives, self.dossier_salons,
+                        self.dossier_qualifs, self.dossier_archives_qualifs):
             dossier.mkdir(parents=True, exist_ok=True)
         self._verrous: dict[str, asyncio.Lock] = {}
 
@@ -122,6 +126,33 @@ class Stockage:
 
     def chemin_pp(self, tournoi_id: str, numero_ronde: int) -> Path:
         return self.dossier_pp / f"{_verifier_id(tournoi_id)}_ronde_{int(numero_ronde)}.json"
+
+    # --- Qualifications (/qualif_*) --------------------------------------- #
+
+    def charger_qualifs(self, tournoi_id: str) -> dict | None:
+        try:
+            return _lire(self.dossier_qualifs / f"{_verifier_id(tournoi_id)}.json")
+        except ValueError:
+            return None
+
+    def sauvegarder_qualifs(self, qualifs: dict) -> None:
+        chemin = self.dossier_qualifs / f"{_verifier_id(qualifs['tournoi_id'])}.json"
+        temporaire = chemin.with_suffix(".json.tmp")
+        temporaire.write_text(json.dumps(qualifs, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(temporaire, chemin)
+
+    def lister_qualifs(self, serveur_id: str | None = None) -> list[dict]:
+        return self._lister(self.dossier_qualifs, "tournoi_id", serveur_id)
+
+    def archiver_qualifs(self, tournoi_id: str, suffixe: str) -> Path | None:
+        """Déplace d'anciennes qualifs dans data/qualifs/archives (avant un nouveau /qualif_init)."""
+        source = self.dossier_qualifs / f"{_verifier_id(tournoi_id)}.json"
+        if not source.exists():
+            return None
+        suffixe = "".join(c if c.isalnum() else "-" for c in suffixe)
+        destination = self.dossier_archives_qualifs / f"{source.stem}_{suffixe}.json"
+        os.replace(source, destination)
+        return destination
 
     # --- Remise à zéro (/reset_tournament_rl) ----------------------------- #
 

@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, Protocol
 import discord
 
 from . import logique as L
+from . import logique_qualifs as Q
 from . import messages as M
 from .journal import HORS_JOURNAL
 from .pp import generer_parties, partie_finale
@@ -61,10 +62,11 @@ class Messagerie(Protocol):
 
     async def mp(self, etat: dict, joueur_id: str, texte: str, secours: str | None = None,
                  declaration: tuple[int, int, int] | None = None,
-                 pp_creee: tuple[int, int] | None = None, confirmation: int | None = None) -> bool:
+                 pp_creee: tuple[int, int] | None = None, confirmation: int | None = None,
+                 qualif: tuple | None = None) -> bool:
         """MP à un joueur. Boutons : `declaration` = (round, zone, équipe) → « Déclarer le score » ;
         `pp_creee` = (round, zone) → « Partie privée créée » ; `confirmation` = équipe →
-        « Valider ma participation »."""
+        « Valider ma participation » ; `qualif` = bouton des qualifs (voir boutons_qualifs.vue_qualif)."""
         ...
 
     async def annonce(self, etat: dict, texte: str | None = None,
@@ -211,8 +213,19 @@ class GestionnaireTournois:
             if etat and etat["statut"] == L.EN_COURS:
                 raise L.ErreurTournoi("Ce tournoi est déjà lancé.")
             ancien = self.stockage.charger_init(tournoi_id)
-            equipes = L.equipes_participantes(tournoi)
-            attente = L.equipes_en_attente(tournoi)
+            # Qualifs terminées (/qualif_*) : seuls les qualifiés jouent, les autres sont en liste d'attente.
+            qualifs = self.stockage.charger_qualifs(tournoi_id)
+            if qualifs is not None and qualifs.get("serveur_id") != serveur_id:
+                qualifs = None
+            if Q.est_active(qualifs):
+                raise L.ErreurTournoi("Les qualifs de ce tournoi ne sont pas finies : attends la dernière ronde, "
+                                      "ou arrête-les avec `/qualif_fin`.")
+            if qualifs is not None and qualifs["statut"] == Q.TERMINEES:
+                equipes, attente = Q.equipes_pour_tournoi(tournoi, qualifs)
+            else:
+                qualifs = None
+                equipes = L.equipes_participantes(tournoi)
+                attente = L.equipes_en_attente(tournoi)
         if ancien and ancien.get("salon_discussion_id") and await self.messagerie.salon_existe(
                 ancien["salon_discussion_id"]):
             raise L.ErreurTournoi(f"Le salon de ce tournoi existe déjà : <#{ancien['salon_discussion_id']}>.")
@@ -221,13 +234,28 @@ class GestionnaireTournois:
         fin = (datetime.now() + timedelta(minutes=delai_confirmation)).isoformat()
         init = L.etat_init(tournoi, equipes, par=par, maintenant=maintenant(), attente=attente,
                            delai_confirmation=delai_confirmation, fin_confirmation=fin)
-        try:
-            salon_id = await self.messagerie.creer_salon_discussion(init)
-        except Exception:
-            log.exception("Tournoi %s : impossible de créer le salon de discussion", tournoi_id)
-            salon_id = None
-        if not salon_id:
-            raise L.ErreurTournoi("Le salon n'a pas pu être créé : la raison est dans la console et `LOG_CHANNEL`.")
+        salon_qualifs = (qualifs or {}).get("salon_discussion_id")
+        if qualifs is not None:
+            init["depuis_qualifs"] = True
+        if salon_qualifs and await self.messagerie.salon_existe(salon_qualifs):
+            # Le salon des qualifs devient celui du tournoi : les équipes non qualifiées n'y ont plus accès
+            # (elles le retrouvent si elles montent de la liste d'attente).
+            salon_id = salon_qualifs
+            init["salon_reutilise"] = True
+            gardes = {j["id"] for e in init["equipes"].values() for j in e["joueurs"]}
+            for equipe in qualifs["equipes"].values():
+                for joueur in equipe["joueurs"]:
+                    if joueur["id"] not in gardes:
+                        await self.messagerie.changer_acces_salon(init, retirer=joueur["id"])
+        else:
+            try:
+                salon_id = await self.messagerie.creer_salon_discussion(init)
+            except Exception:
+                log.exception("Tournoi %s : impossible de créer le salon de discussion", tournoi_id)
+                salon_id = None
+            if not salon_id:
+                raise L.ErreurTournoi("Le salon n'a pas pu être créé : la raison est dans la console et "
+                                      "`LOG_CHANNEL`.")
         init["salon_discussion_id"] = str(salon_id)
         async with self.stockage.verrou(tournoi_id):
             self.stockage.sauvegarder_init(init)
@@ -1048,12 +1076,16 @@ class MessagerieDiscord:
 
     async def mp(self, etat: dict, joueur_id: str, texte: str, secours: str | None = None,
                  declaration: tuple[int, int, int] | None = None,
-                 pp_creee: tuple[int, int] | None = None, confirmation: int | None = None) -> bool:
+                 pp_creee: tuple[int, int] | None = None, confirmation: int | None = None,
+                 qualif: tuple | None = None) -> bool:
         """Envoie un MP. S'il est impossible (MP fermés…), poste `secours` dans le salon des annonces."""
         # ici : utiles seulement avec Discord
+        from .boutons_qualifs import vue_qualif
         from .declaration import vue_confirmation, vue_declaration, vue_pp_creee
 
-        if declaration:
+        if qualif:
+            vue = vue_qualif(etat["tournoi_id"], qualif)
+        elif declaration:
             vue = vue_declaration(etat["tournoi_id"], *declaration)
         elif pp_creee:
             vue = vue_pp_creee(etat["tournoi_id"], *pp_creee)
@@ -1070,7 +1102,7 @@ class MessagerieDiscord:
             log.info("MP impossible pour %s : %s", joueur_id, erreur)
         if secours:  # le bouton de déclaration suit dans le salon ; pas celui de la partie privée
             await self._poster(self._salon_annonces_de(etat), f"<@{joueur_id}> {secours}", None,
-                               vue=vue if declaration else None,
+                               vue=vue if declaration or (qualif and qualif[0] == "score") else None,
                                quoi=f"le salon des annonces du tournoi {etat.get('tournoi_id')}")
         return False
 
