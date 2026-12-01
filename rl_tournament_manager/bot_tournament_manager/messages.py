@@ -712,7 +712,54 @@ def texte_fin_confirmation(init: dict, perdues: list[dict], promues: list[dict])
     if nb % 2 or nb < 2:
         lignes.append(f"⚠️ {nb} équipe{'s' if nb > 1 else ''} : il en faut un nombre pair (au moins 2) pour "
                       "lancer le tournoi.")
+        if nb % 2:
+            lignes.append(f"➕ Un admin peut compléter avec `/start_tournament_add_team "
+                          f"id_tournoi:{init['tournoi_id']}`.")
     return "\n".join(lignes)
+
+
+# --------------------------------------------------------------------------- #
+# /start_tournament_add_team
+# --------------------------------------------------------------------------- #
+
+def _joueurs_ajoutes(equipe: dict) -> str:
+    return ", ".join(f"<@{j['id']}>{' 👑' if j['id'] == equipe['capitaine_id'] else ''}" for j in equipe["joueurs"])
+
+
+def mp_equipe_ajoutee(init: dict, equipe: dict) -> str:
+    """Aux joueurs de l'équipe ajoutée par un admin : pas de bouton, sa participation est déjà validée."""
+    salon = f"\n💬 Le salon du tournoi : <#{init['salon_discussion_id']}>." if init.get("salon_discussion_id") else ""
+    return (f"🎉 **{_titre(init)}** : un admin a ajouté ton équipe **{escape_markdown(equipe['nom'])}** au tournoi "
+            f"({_joueurs_ajoutes(equipe)}). Ta participation est déjà validée, rien à faire : tu recevras les "
+            f"infos de ton premier match en MP au lancement.{salon}")
+
+
+def texte_salon_equipe_ajoutee(init: dict, equipe: dict) -> str:
+    """Salon de discussion : une équipe rejoint le tournoi."""
+    nb = len(init["equipes"])
+    return (f"➕ L'équipe **{escape_markdown(equipe['nom'])}** ({_joueurs_ajoutes(equipe)}) rejoint le tournoi : "
+            f"{nb} équipe{'s' if nb > 1 else ''} participe{'nt' if nb > 1 else ''}. Bienvenue !")
+
+
+def texte_journal_equipe_ajoutee(init: dict, equipe: dict, par: str) -> str:
+    """LOG_CHANNEL : /start_tournament_add_team."""
+    nb = len(init["equipes"])
+    return (f"➕ <@{par}> a ajouté l'équipe **{escape_markdown(equipe['nom'])}** (#{equipe['id']}) à "
+            f"**{_titre(init)}** : {_joueurs_ajoutes(equipe)}. {nb} équipes au total.")
+
+
+def reponse_ajout_equipe(init: dict, equipe: dict, notes: list[str]) -> str:
+    nb = len(init["equipes"])
+    lignes = [f"✅ Équipe **{escape_markdown(equipe['nom'])}** ajoutée à **{_titre(init)}** : "
+              f"{_joueurs_ajoutes(equipe)}. Sa participation est validée, et les joueurs sont prévenus en MP.",
+              f"📋 {nb} équipes au total."]
+    if L.confirmation_en_cours(init):
+        lignes.append(f"⏳ Les autres équipes peuvent encore valider jusqu'à {heure_discord(init['confirmation']['fin'])}"
+                      " : lance le tournoi après.")
+    else:
+        lignes.append(f"Tu peux lancer le tournoi : `/start_tournament_rl id_tournoi:{init['tournoi_id']} "
+                      "nombre_de_matchs:… finals:…`")
+    return "\n".join(lignes + notes)
 
 
 def mp_pp_modifiee(etat: dict, numero: int, match: dict) -> str:
@@ -860,14 +907,15 @@ def embeds_alerte_match(etat: dict, numero: int, match: dict, probleme: str,
 # /start_tournament_init_status
 # --------------------------------------------------------------------------- #
 
-def _ligne_equipe_init(equipe: dict, promues: list[int], position: int | None = None) -> str:
-    """« • **Equipe1** ⬆️ : pseudo 👑 (en jeu : …), pseudo2 (en jeu : …) »."""
+def _ligne_equipe_init(equipe: dict, promues: list[int], position: int | None = None,
+                      ajoutees: set[int] = frozenset()) -> str:
+    """« • **Equipe1** ⬆️ : pseudo 👑 (en jeu : …), pseudo2 (en jeu : …) » (➕ : ajoutée par un admin)."""
     joueurs = ", ".join(
         f"{escape_markdown(j['pseudo'])}{' 👑' if j['id'] == equipe.get('capitaine_id') else ''} "
         f"(en jeu : {escape_markdown(j.get('pseudo_jeu') or '?')})"
         for j in equipe["joueurs"]) or "joueurs inconnus"
     debut = f"`{position}.`" if position is not None else "•"
-    montee = " ⬆️" if equipe["id"] in promues else ""
+    montee = " ⬆️" if equipe["id"] in promues else " ➕" if equipe["id"] in ajoutees else ""
     return f"{debut} **{escape_markdown(equipe['nom'])}**{montee} : {joueurs}"
 
 
@@ -901,11 +949,13 @@ def embeds_init_status(init: dict, bilan: dict, etat: dict | None = None) -> lis
         lignes.append(f"🏁 Tournoi déjà lancé ({statut}) : `/start_tournament_rl_status "
                       f"id_tournoi:{init['tournoi_id']}`")
     promues = bilan["promues"]
+    ajoutees = L.ids_ajoutees(init)
     if bilan["avec_validation"]:
         if bilan["validees"]:
             lignes += ["", f"**✅ Ont validé ({len(bilan['validees'])})**"]
             for equipe in bilan["validees"]:
-                lignes += [_ligne_equipe_init(equipe, promues), _qui_a_valide(equipe)]
+                lignes += [_ligne_equipe_init(equipe, promues, ajoutees=ajoutees),
+                           "   ↳ ajoutée par un admin" if equipe["id"] in ajoutees else _qui_a_valide(equipe)]
         if bilan["a_valider"]:
             lignes += ["", f"**⏳ Pas encore validé ({len(bilan['a_valider'])})**"]
             lignes += [_ligne_equipe_init(e, promues) for e in bilan["a_valider"]]
@@ -917,9 +967,10 @@ def embeds_init_status(init: dict, bilan: dict, etat: dict | None = None) -> lis
                    for position, e in enumerate(bilan["attente"], start=1)] or ["Vide."]
     else:
         lignes += ["", f"**Équipes ({nb})**"]
-        lignes += [_ligne_equipe_init(e, promues) for e in bilan["a_valider"]]
+        lignes += [_ligne_equipe_init(e, promues, ajoutees=ajoutees) for e in bilan["a_valider"]]
     return _embeds(f"📋 {init['titre']} : avant le tournoi", lignes,
-                   f"👑 capitaine · ⬆️ montée de la liste d'attente · ID : {init['tournoi_id']}")
+                   f"👑 capitaine · ⬆️ montée de la liste d'attente · ➕ ajoutée par un admin · "
+                   f"ID : {init['tournoi_id']}")
 
 
 # --------------------------------------------------------------------------- #

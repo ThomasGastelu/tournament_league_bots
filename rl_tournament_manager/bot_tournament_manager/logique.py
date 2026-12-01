@@ -73,14 +73,17 @@ class ErreurTournoi(Exception):
 # Lancement
 # --------------------------------------------------------------------------- #
 
-def equipes_participantes(tournoi: dict) -> list[dict]:
-    """Équipes inscrites du fichier d'inscription, après vérification."""
+def equipes_participantes(tournoi: dict, *, pair: bool = True) -> list[dict]:
+    """Équipes inscrites du fichier d'inscription, après vérification.
+
+    `pair=False` (/start_tournament_init) : un nombre impair est accepté, l'admin pourra compléter
+    avec /start_tournament_add_team avant le lancement."""
     equipes = sorted((e for e in tournoi.get("equipes", []) if e.get("statut") == INSCRITE),
                      key=lambda e: e["id"])
     if len(equipes) < 2:
         raise ErreurTournoi(
             f"Il faut au moins 2 équipes inscrites pour lancer le tournoi (il y en a {len(equipes)}).")
-    if len(equipes) % 2:
+    if pair and len(equipes) % 2:
         raise ErreurTournoi(f"Le nombre d'équipes inscrites doit être pair (il y en a {len(equipes)}).")
     incompletes = [e["nom"] for e in equipes
                    if not e.get("joueurs") or any(j.get("statut") != CONFIRME for j in e["joueurs"])]
@@ -220,21 +223,27 @@ def terminer_confirmation(init: dict, *, fin_suivante: str | None = None) -> tup
 def equipes_du_lancement(tournoi: dict, init: dict) -> list[dict]:
     """Équipes que /start_tournament_rl fait jouer. Après une confirmation : celles qui ont validé
     (montées de la liste d'attente comprises), avec les joueurs à jour du fichier d'inscription.
-    Sans confirmation : les équipes inscrites du fichier d'inscription."""
-    if not init.get("confirmation"):
+    Sans confirmation : les équipes inscrites du fichier d'inscription.
+    Les équipes ajoutées par /start_tournament_add_team (`ajoutees`) ne sont pas dans le fichier
+    d'inscription : elles viennent du fichier de /start_tournament_init."""
+    ajoutees = ids_ajoutees(init)
+    if not init.get("confirmation") and not ajoutees:
         return equipes_participantes(tournoi)
     ids = {int(cle) for cle in init["equipes"]}
-    equipes = sorted((e for e in tournoi.get("equipes", []) if e["id"] in ids), key=lambda e: e["id"])
+    equipes = sorted([e for e in tournoi.get("equipes", []) if e["id"] in ids and e["id"] not in ajoutees]
+                     + [init["equipes"][str(i)] for i in sorted(ajoutees) if str(i) in init["equipes"]],
+                     key=lambda e: e["id"])
     if len(equipes) < 2:
         raise ErreurTournoi(f"Il faut au moins 2 équipes pour lancer le tournoi : seules {len(equipes)} ont "
                             "validé leur participation.")
     if len(equipes) % 2:
         raise ErreurTournoi(f"Le nombre d'équipes doit être pair : {len(equipes)} équipes ont validé leur "
                             "participation, et la liste d'attente est vide. "
-                            "Remets le tournoi à zéro avec `/reset_tournament_rl` puis relance "
+                            f"Ajoute une équipe avec `/start_tournament_add_team id_tournoi:{init['tournoi_id']}`, "
+                            "ou remets le tournoi à zéro avec `/reset_tournament_rl` puis relance "
                             "`/start_tournament_init`.")
-    incompletes = [e["nom"] for e in equipes
-                   if not e.get("joueurs") or any(j.get("statut") != CONFIRME for j in e["joueurs"])]
+    incompletes = [e["nom"] for e in equipes if e["id"] not in ajoutees and
+                   (not e.get("joueurs") or any(j.get("statut") != CONFIRME for j in e["joueurs"]))]
     if incompletes:
         raise ErreurTournoi("Ces équipes ont des joueurs qui n'ont pas encore confirmé : "
                             + ", ".join(f"**{nom}**" for nom in incompletes) + ".")
@@ -271,6 +280,59 @@ def bilan_validations(init: dict, tournoi: dict | None = None) -> dict:
         "attente": list(confirmation.get("attente", [])),
         "promues": list(confirmation.get("promues", [])),
     }
+
+
+def ids_ajoutees(init: dict) -> set[int]:
+    """Équipes ajoutées par un admin avec /start_tournament_add_team."""
+    return {int(a["id"]) for a in init.get("ajoutees", [])}
+
+
+def ajouter_equipe(init: dict, tournoi: dict, *, nom: str, joueurs: list[tuple[str, str]], par: str,
+                   maintenant: str) -> dict:
+    """/start_tournament_add_team : ajoute une équipe pour compléter un tournoi au nombre d'équipes impair
+    (ex. 7 équipes), entre /start_tournament_init et le lancement.
+
+    `joueurs` = [(ID Discord, pseudo)], le premier est le capitaine. L'équipe reçoit un nouvel ID (aucune équipe
+    du fichier d'inscription ne l'a), compte comme ayant validé sa participation, et est notée dans `ajoutees`.
+    Le fichier d'inscription n'est pas modifié. Renvoie l'équipe ajoutée. Rien n'est modifié si c'est refusé."""
+    nb = len(init["equipes"])
+    if nb % 2 == 0:
+        raise ErreurTournoi(f"Il y a déjà {nb} équipes (nombre pair) : pas besoin d'en ajouter une. Cette commande "
+                            "complète un tournoi qui a un nombre impair d'équipes (par exemple 7).")
+    nom = _texte(nom, "Nom d'équipe", LONGUEUR_MAX_NOM_EQUIPE)
+    if not nom:
+        raise ErreurTournoi("Le nom de l'équipe ne peut pas être vide.")
+    if any(e["nom"].casefold() == nom.casefold() for e in init["equipes"].values()):
+        raise ErreurTournoi(f"Une équipe s'appelle déjà **{nom}**.")
+    ids = [str(j[0]) for j in joueurs]
+    if not ids:
+        raise ErreurTournoi("Il faut au moins un joueur (le capitaine).")
+    if len(set(ids)) != len(ids):
+        raise ErreurTournoi("Le même membre est choisi deux fois.")
+    taille = tournoi.get("joueurs_par_equipe")
+    if isinstance(taille, int) and taille > 0 and len(ids) != taille:
+        raise ErreurTournoi(f"Ce tournoi se joue à **{taille}** joueur{'s' if taille > 1 else ''} par équipe : "
+                            f"tu en as choisi {len(ids)}.")
+    confirmation = init.get("confirmation") or {}
+    occupes = {j["id"]: e["nom"] for e in list(init["equipes"].values()) + list(confirmation.get("attente", []))
+               for j in e["joueurs"]}
+    deja = [(i, occupes[i]) for i in ids if i in occupes]
+    if deja:
+        raise ErreurTournoi("Déjà dans une équipe du tournoi (ou de la liste d'attente) : "
+                            + ", ".join(f"<@{i}> (**{n}**)" for i, n in deja) + ".")
+    connus = ([e["id"] for e in tournoi.get("equipes", [])] + [int(c) for c in init["equipes"]]
+              + [e["id"] for e in confirmation.get("attente", [])] + list(confirmation.get("perdues", []))
+              + [a["id"] for a in init.get("ajoutees", [])])
+    equipe_id = max(connus, default=0) + 1
+    equipe = _nouvelle_equipe({
+        "id": equipe_id, "nom": nom, "capitaine_id": ids[0],
+        "joueurs": [{"id": str(i), "pseudo": str(pseudo), "pseudo_jeu": None} for i, pseudo in joueurs],
+    })
+    init["equipes"][str(equipe_id)] = equipe
+    init.setdefault("ajoutees", []).append({"id": equipe_id, "par": par, "le": maintenant})
+    if confirmation:
+        confirmation["validees"][str(equipe_id)] = {"par": par, "le": maintenant}
+    return equipe
 
 
 LONGUEUR_MAX_PP = 32

@@ -1,4 +1,4 @@
-"""Commandes slash : /start_tournament_init, /start_tournament_init_status, /start_tournament_rl,
+"""Commandes slash : /start_tournament_init, /start_tournament_init_status, /start_tournament_add_team, /start_tournament_rl,
 /start_tournament_rl_status, /start_tournament_rl_pp, /start_tournament_modify_pp, /stop_tournament_rl, /reset_tournament_rl, /set_result_tournament_rl
 et /edit_player_tournament_rl."""
 
@@ -228,7 +228,10 @@ async def start_tournament_init(interaction: discord.Interaction, id_tournoi: st
         f"📝 Les joueurs ont reçu en MP le bouton « Valider ma participation » : ils ont "
         f"**{delai_confirmation} min** (jusqu'à {M.heure_discord(init['confirmation']['fin'])}). "
         f"{len(init['confirmation']['attente'])} équipe(s) en liste d'attente prévenue(s) en MP.\n"
-        f"Après le délai, lance le tournoi : `/start_tournament_rl id_tournoi:{init['tournoi_id']} nombre_de_matchs:…`",
+        + (f"⚠️ {len(init['equipes'])} équipes : c'est impair. Si la liste d'attente ne complète pas, ajoute une "
+           f"équipe avec `/start_tournament_add_team id_tournoi:{init['tournoi_id']}`.\n"
+           if len(init["equipes"]) % 2 else "")
+        + f"Après le délai, lance le tournoi : `/start_tournament_rl id_tournoi:{init['tournoi_id']} nombre_de_matchs:…`",
     )
 
 
@@ -320,6 +323,41 @@ async def start_tournament_init_status(interaction: discord.Interaction, id_tour
                                            "sur ce serveur.")
     bilan = L.bilan_validations(init, g.stockage.charger_inscription(tournoi_id))
     await repondre(interaction, None, embeds=M.embeds_init_status(init, bilan, g.stockage.charger_etat(tournoi_id)))
+
+
+# --------------------------------------------------------------------------- #
+# /start_tournament_add_team
+# --------------------------------------------------------------------------- #
+
+@app_commands.command(name="start_tournament_add_team",
+                      description="Ajoute une équipe avant le lancement quand le nombre d'équipes est impair (ex. 7)")
+@app_commands.describe(
+    id_tournoi="ID du tournoi (après /start_tournament_init)",
+    nom_equipe="Nom de l'équipe ajoutée",
+    capitaine="Capitaine de l'équipe (c'est lui qui créera les parties privées)",
+    joueur_2="Deuxième joueur",
+    joueur_3="Troisième joueur",
+)
+@app_commands.autocomplete(id_tournoi=autocomplete_init)
+@app_commands.guild_only()
+@app_commands.default_permissions(manage_guild=True)
+async def start_tournament_add_team(interaction: discord.Interaction, id_tournoi: str,
+                                    nom_equipe: app_commands.Range[str, 1, L.LONGUEUR_MAX_NOM_EQUIPE],
+                                    capitaine: discord.Member,
+                                    joueur_2: discord.Member | None = None,
+                                    joueur_3: discord.Member | None = None) -> None:
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    membres = [m for m in (capitaine, joueur_2, joueur_3) if m is not None]
+    if any(m.bot for m in membres):
+        return await repondre(interaction, "❌ Un bot ne peut pas jouer dans un tournoi.")
+    try:
+        init, equipe, notes = await gestionnaire(interaction).ajouter_equipe(
+            id_tournoi, serveur_id=str(interaction.guild_id), par=str(interaction.user.id), nom=nom_equipe,
+            joueurs=[(str(m.id), m.display_name) for m in membres])
+    except L.ErreurTournoi as erreur:
+        log.info("/start_tournament_add_team %s refusé (demandé par %s) : %s", id_tournoi, interaction.user, erreur)
+        return await repondre(interaction, f"❌ {erreur}")
+    await repondre(interaction, M.reponse_ajout_equipe(init, equipe, notes))
 
 
 # --------------------------------------------------------------------------- #
@@ -554,7 +592,7 @@ async def edit_player_tournament_rl(
 
 COMMANDES = [start_tournament_rl, start_tournament_rl_status, stop_tournament_rl, set_result_tournament_rl,
              edit_player_tournament_rl, reset_tournament_rl, start_tournament_init, start_tournament_modify_pp,
-             start_tournament_init_status, start_tournament_rl_pp]
+             start_tournament_init_status, start_tournament_rl_pp, start_tournament_add_team]
 
 
 async def gerer_erreur(interaction: discord.Interaction, erreur: app_commands.AppCommandError) -> None:

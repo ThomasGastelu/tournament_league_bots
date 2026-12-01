@@ -8,6 +8,7 @@ Il prend un tournoi créé avec le bot d'inscription (`rl_bot_ppname_creator`), 
 |---|---|---|
 | `/start_tournament_init id_tournoi delai_confirmation` | admins | **Obligatoire** avant le lancement : crée le salon de discussion du tournoi (voir « Salons »), y poste « @here Le tournoi va bientôt commencer, soyez prêts ! Bonne chance à tous 🍀 », et demande aux équipes de **valider leur participation** dans les `delai_confirmation` minutes (1 à 1440), sinon la liste d'attente prend leur place (voir « Validation des participations »). |
 | `/start_tournament_init_status id_tournoi` | admins | Entre `/start_tournament_init` et le lancement : où en sont les équipes (réponse visible par toi seul). Délai restant, nombre d'équipes qui ont validé, puis **✅ Ont validé** (qui a cliqué et à quelle heure), **⏳ Pas encore validé**, **❌ Places perdues** et **📋 Liste d'attente** (avec la position), chaque équipe avec ses joueurs (👑 capitaine, pseudo en jeu). ⬆️ marque les équipes montées de la liste d'attente. Ne modifie rien. |
+| `/start_tournament_add_team id_tournoi nom_equipe capitaine [joueur_2] [joueur_3]` | admins | Entre `/start_tournament_init` et le lancement, **quand le nombre d'équipes est impair** (par exemple 7) : ajoute une équipe pour compléter le tableau (voir « Ajouter une équipe »). Refusé si le nombre d'équipes est déjà pair, si le tournoi est lancé, si un joueur est déjà dans une équipe (ou dans la liste d'attente), si le nom est pris, ou si le nombre de joueurs n'est pas celui du tournoi. |
 | `/start_tournament_rl id_tournoi nombre_de_matchs finals [golden_round] [zone_1] [zone_2] [zone_3] [zone_4]` | admins | Lance le tournoi avec les équipes qui ont validé leur participation (montées de la liste d'attente comprises), dans le salon créé par `/start_tournament_init`. **Refusé** (message d'erreur, rien n'est lancé) si `/start_tournament_init` n'a pas été fait, ou si le délai de validation n'est pas fini. `nombre_de_matchs` = nombre de matchs joués par chaque équipe (= nombre de rounds). `finals` (obligatoire, `True` ou `False`) = finale en BO3 entre les 2 premiers à la fin des rounds, ou pas (voir « Finale »). `golden_round` (facultatif, 1 par défaut) = round à partir duquel la victoire en zone haute rapporte +3 (voir « Points »). `zone_1` à `zone_4` (facultatifs, 0 à 20) = points d'une victoire dans cette zone à partir du golden round ; **refusé** si le tournoi n'a pas cette zone (ex. `zone_4` avec 6 équipes). |
 | `/start_tournament_rl_status id_tournoi` | tout le monde | Round en cours, état de chaque zone et classement (réponse visible par toi seul). |
 | `/start_tournament_rl_pp id_tournoi` | admins | Nom et mot de passe de **toutes** les parties privées du tournoi : chaque round (zone haute en premier, avec les deux équipes), parties changées par `/start_tournament_modify_pp` comprises, puis la finale s'il y en a une. Réponse visible par toi seul (elle contient les mots de passe). |
@@ -39,7 +40,17 @@ Les joueurs n'ont pas de commande à taper, ils ont des boutons dans leurs MP :
 
 Pour suivre les validations pendant le délai : `/start_tournament_init_status id_tournoi`.
 
-Un bouton cliqué après le délai répond « le délai est passé ». Le délai survit à un redémarrage du bot (heure de fin gardée dans `data/salons/<id>.json`). Si le nombre d'équipes final est impair (pas assez d'équipes en liste d'attente), `/start_tournament_rl` le refuse : remets le tournoi à zéro (`/reset_tournament_rl`) et refais `/start_tournament_init`. Le fichier d'inscription n'est jamais modifié.
+Un bouton cliqué après le délai répond « le délai est passé ». Le délai survit à un redémarrage du bot (heure de fin gardée dans `data/salons/<id>.json`). Si le nombre d'équipes final est impair (pas assez d'équipes en liste d'attente), `/start_tournament_rl` le refuse : ajoute une équipe avec `/start_tournament_add_team` (voir « Ajouter une équipe »), ou remets le tournoi à zéro (`/reset_tournament_rl`) et refais `/start_tournament_init`. Le fichier d'inscription n'est jamais modifié.
+
+## Ajouter une équipe
+
+`/start_tournament_init` accepte un nombre impair d'équipes inscrites (il le signale dans sa réponse), mais `/start_tournament_rl` le refuse. S'il reste un nombre impair d'équipes (7 inscrites, ou liste d'attente vide après les validations), `/start_tournament_add_team id_tournoi nom_equipe capitaine [joueur_2] [joueur_3]` ajoute une équipe :
+- les joueurs sont des membres du serveur, le `capitaine` crée les parties privées ; il en faut autant que `joueurs_par_equipe` du tournoi ;
+- l'équipe a un nouvel ID (aucune équipe du fichier d'inscription ne l'a) et sa **participation est déjà validée** : pas de bouton, même pendant le délai de validation ;
+- ses joueurs ont accès au salon de discussion (il faut au bot **Gérer les rôles**, sinon la réponse dit qui ajouter à la main) et reçoivent un MP ; l'ajout est annoncé dans le salon et noté dans `LOG_CHANNEL` ;
+- `/start_tournament_init_status` la marque ➕. Elle est gardée dans `data/salons/<id>.json` (`equipes` et `ajoutees` : `id`, `par`, `le`), le fichier d'inscription n'est pas modifié. Après `/reset_tournament_rl`, elle disparaît avec le reste.
+
+Puis lance le tournoi normalement avec `/start_tournament_rl`.
 
 ## Déroulement
 
@@ -184,7 +195,7 @@ Si `LOG_CHANNEL` est vide, les alertes partent en MP à l'admin qui a lancé le 
 | `data/tournois/<id>.json` | **État et résultats** : équipes (points, victoires, buts, historique), rounds (`rondes`), matchs, scores, déclarations. |
 | `data/pp/<id>_ronde_<n>.json` | Parties privées de chaque round (tomato_11, tomato_12… au round 1). |
 | `data/archives/` | Ancien fichier de résultats quand on relance un tournoi déjà terminé ou arrêté. |
-| `data/salons/<id>.json` | `/start_tournament_init` : salon de discussion, équipes retenues (`equipes`) et validation des participations (`confirmation` : `delai_minutes`, `fin`, `terminee`, `validees`, `attente`, `perdues`, `promues`). |
+| `data/salons/<id>.json` | `/start_tournament_init` : salon de discussion, équipes retenues (`equipes`), validation des participations (`confirmation` : `delai_minutes`, `fin`, `terminee`, `validees`, `attente`, `perdues`, `promues`) et équipes ajoutées par `/start_tournament_add_team` (`ajoutees`). |
 
 `/reset_tournament_rl` efface les trois fichiers d'un tournoi (`data/tournois/`, `data/pp/`, `data/archives/`), jamais son fichier d'inscription.
 

@@ -211,7 +211,7 @@ class GestionnaireTournois:
             if etat and etat["statut"] == L.EN_COURS:
                 raise L.ErreurTournoi("Ce tournoi est déjà lancé.")
             ancien = self.stockage.charger_init(tournoi_id)
-            equipes = L.equipes_participantes(tournoi)
+            equipes = L.equipes_participantes(tournoi, pair=False)  # impair : /start_tournament_add_team
             attente = L.equipes_en_attente(tournoi)
         if ancien and ancien.get("salon_discussion_id") and await self.messagerie.salon_existe(
                 ancien["salon_discussion_id"]):
@@ -239,6 +239,54 @@ class GestionnaireTournois:
             await self._envoyer_confirmations(init)
             self._lancer_confirmation(tournoi_id)
         return init
+
+    async def ajouter_equipe(self, tournoi_id: str, *, serveur_id: str, par: str, nom: str,
+                             joueurs: list[tuple[str, str]]) -> tuple[dict, dict, list[str]]:
+        """/start_tournament_add_team : ajoute une équipe pour compléter un nombre impair d'équipes (ex. 7),
+        entre /start_tournament_init et /start_tournament_rl (voir logique.ajouter_equipe).
+
+        Les joueurs reçoivent l'accès au salon de discussion et un MP ; l'ajout est noté dans le salon et dans
+        LOG_CHANNEL. Renvoie (init, équipe ajoutée, notes pour l'admin)."""
+        tournoi_id = tournoi_id.strip()
+        async with self.stockage.verrou(tournoi_id):
+            tournoi = self.stockage.charger_inscription(tournoi_id)
+            init = self.stockage.charger_init(tournoi_id)
+            if tournoi is None or tournoi.get("serveur_id") != serveur_id:
+                raise L.ErreurTournoi(f"Aucun tournoi avec l'ID `{tournoi_id}` sur ce serveur.")
+            if init is None or init.get("serveur_id") != serveur_id:
+                raise L.ErreurTournoi(
+                    f"Fais d'abord `/start_tournament_init id_tournoi:{tournoi_id} delai_confirmation:…` : "
+                    "l'équipe s'ajoute ensuite, avant le lancement.")
+            etat = self.stockage.charger_etat(tournoi_id)
+            if etat and etat["statut"] == L.EN_COURS:
+                raise L.ErreurTournoi("Ce tournoi est déjà lancé : on ne peut plus ajouter d'équipe.")
+            equipe = L.ajouter_equipe(init, tournoi, nom=nom, joueurs=joueurs, par=par, maintenant=maintenant())
+            self.stockage.sauvegarder_init(init)
+        log.info("Tournoi %s : équipe %s « %s » ajoutée par %s (%s équipes)", tournoi_id, equipe["id"],
+                 equipe["nom"], par, len(init["equipes"]))
+        notes: list[str] = []
+        salon = init.get("salon_discussion_id")
+        sans_acces, sans_mp = [], []
+        for joueur in equipe["joueurs"]:
+            if salon and not await self.messagerie.changer_acces_salon(init, ajouter=joueur["id"]):
+                sans_acces.append(joueur["id"])
+            if not await self.messagerie.mp(init, joueur["id"], M.mp_equipe_ajoutee(init, equipe)):
+                sans_mp.append(joueur["id"])
+        if sans_acces:
+            notes.append(f"⚠️ Je n'ai pas pu donner l'accès au salon <#{salon}> (il me faut **Gérer les rôles**) : "
+                         f"ajoute {', '.join(f'<@{i}>' for i in sans_acces)} à la main "
+                         "(clic droit sur le salon > Modifier le salon > Permissions).")
+        elif salon:
+            notes.append(f"💬 Les joueurs ont accès au salon <#{salon}>.")
+        if sans_mp:
+            notes.append(f"⚠️ Impossible d'envoyer un MP à {', '.join(f'<@{i}>' for i in sans_mp)} : "
+                         "il faut ouvrir ses MP pour ce serveur.")
+        if salon:
+            await self.messagerie.message_salon(salon, M.texte_salon_equipe_ajoutee(init, equipe))
+        await self.messagerie.journal(M.texte_journal_equipe_ajoutee(init, equipe, par))
+        if L.confirmation_en_cours(init) and L.toutes_validees(init):  # inutile d'attendre la fin du délai
+            self._toutes_validees.setdefault(tournoi_id, asyncio.Event()).set()
+        return init, equipe, notes
 
     async def valider_participation(self, tournoi_id: str, equipe_id: int, *, par: str) -> str:
         """Bouton « Valider ma participation ». Renvoie la réponse (éphémère) pour le joueur."""
